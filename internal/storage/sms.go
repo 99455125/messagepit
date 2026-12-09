@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/coreydaley/messagepit/internal/logger"
@@ -53,37 +54,42 @@ func SearchSMS(query string, start, limit int) ([]SMSMessageSummary, int, error)
 // StoreSMS saves an inbound SMS message to the database.
 // Returns the database ID of the saved message.
 func StoreSMS(from, to, body, accountSID string) (string, error) {
-	id := shortuuid.New()
-	created := time.Now()
-
-	_, err := db.Exec(
-		fmt.Sprintf( // #nosec
-			`INSERT INTO %s (ID, FromNumber, ToNumber, Body, AccountSID, Read, Created) VALUES (?, ?, ?, ?, ?, 0, ?)`,
-			tenant("sms_mailbox"),
-		),
-		id, from, to, body, accountSID, created.UnixMilli(),
-	)
+	ids, err := StoreSMSBatch(from, []string{to}, body, accountSID)
 	if err != nil {
 		return "", err
 	}
+	return ids[0], nil
+}
 
-	c := &SMSMessageSummary{
-		ID:      id,
-		From:    from,
-		To:      to,
-		Body:    body,
-		Read:    false,
-		Created: created,
+// StoreSMSBatch saves a message for each recipient in one database statement.
+func StoreSMSBatch(from string, recipients []string, body, accountSID string) ([]string, error) {
+	if len(recipients) == 0 {
+		return nil, fmt.Errorf("at least one SMS recipient is required")
 	}
-
-	broadcast("sms", c)
-	sendWebhook(c)
-
+	created := time.Now()
+	ids := make([]string, len(recipients))
+	rows := make([]string, len(recipients))
+	values := make([]any, 0, len(recipients)*6)
+	for i, to := range recipients {
+		ids[i] = shortuuid.New()
+		rows[i] = "(?, ?, ?, ?, ?, 0, ?)"
+		values = append(values, ids[i], from, to, body, accountSID, created.UnixMilli())
+	}
+	_, err := db.Exec(fmt.Sprintf(
+		`INSERT INTO %s (ID, FromNumber, ToNumber, Body, AccountSID, Read, Created) VALUES %s`,
+		tenant("sms_mailbox"), strings.Join(rows, ", "),
+	), values...)
+	if err != nil {
+		return nil, err
+	}
+	for i, to := range recipients {
+		message := &SMSMessageSummary{ID: ids[i], From: from, To: to, Body: body, Created: created}
+		broadcast("sms", message)
+		sendWebhook(message)
+		logger.Log().Debugf("[db] saved SMS %s from %s", ids[i], from)
+	}
 	dbLastAction = time.Now()
-
-	logger.Log().Debugf("[db] saved SMS %s from %s", id, from)
-
-	return id, nil
+	return ids, nil
 }
 
 // ListSMS returns a subset of SMS messages, sorted latest to oldest.

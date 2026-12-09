@@ -292,6 +292,13 @@ SMS endpoints:
 | DELETE | `/api/v1/sms/message/{id}` | Delete message |
 | DELETE | `/api/v1/sms/messages` | Delete all messages |
 
+### JSON capture endpoints
+
+Both endpoints use the send API authentication settings and return HTTP 200 when captured.
+
+- `POST /api/v1/capture/email` accepts `fromEmail`, optional `sender`, comma-separated `toMail` and optional `ccMail`, `subject`, HTML `content` and optional `attachments`. Each attachment has a `name` and gzip-compressed, base64-encoded `content`. The success response contains `success: true` and the inbox message `id`.
+- `POST /api/v1/capture/sms` accepts comma-separated `phone`, `message` and optional `sender`. It captures one SMS per recipient and returns `result: "success"` with the inbox message `ids`.
+
 ## Docker
 
 Images are published to the GitHub Container Registry for each tagged release (`v*`); `latest` is the most recent release. Features listed under "Unreleased" in the [CHANGELOG](CHANGELOG.md) are only on `main` — build from source to try them.
